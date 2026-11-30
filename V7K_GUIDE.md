@@ -150,10 +150,10 @@ In `backup_v7k.bin` (`0x020000–0x45FFFF`), `11` `wad.zmapp.com` slots (`16` by
 - **Flashed VIVA (`viva_patched.bin`):** `scripts/patch_viva_host.py v7k.softhub.uz --port 9022 --zptt-host v7k.softhub.uz --zptt-port 9028`.
 - **Captured `ZPTT 2.00` Binary Protocol (`server/zptt_server.py`):**
   - Watch sends `20`-byte login: `5a 50 54 54 | 0c 00 00 00 (len=12) | e9 03 00 00 (cmd=1001) | 32 2e 30 30 ("2.00") | a1 86 01 00 (uid=100001)`.
-  - Disassembly at `0x281774` (`sub ip, r0, #0x300; subs ip, ip, #0xed`) shows watch expects **`cmd = 1005` (`0x3ed`)** (`len + 8 >= 16` bytes) to mark `[r4, #72] = 1` (logged in). Other `InterPhoneDll` commands observed at `0x27547c..0x2754f4`: `1003`, `1007`, `1010`, `1011`, `1012`, `1014`.
+  - Historical transport finding: `0x281774` recognizes **`cmd = 1005` (`0x3ed`)** in the **default callback path**. **This is not DJTalk's application login response**: its registered callback interprets 1005 as a message. See corrected flow in section 7.6. Other `InterPhoneDll` commands observed at `0x27547c..0x2754f4`: `1003`, `1007`, `1010`, `1011`, `1012`, `1014`.
 
 ### 7.4 Next Steps for Next AI Agent (Telegram Bridge)
-1. Verify `DJTalk` passes `"Logining..."` with `cmd=1005` ACK and log any subsequent `ZPTT` commands (`1003`, `1007`, `1010..1014`, `.amr` voice frames) in `journalctl -u v7k-zptt -f`.
+1. Verify `DJTalk` passes `"Logining..."` with the corrected **1002 redirect** (section 7.6), then capture `1010 -> 1011`, `1007`, `1003` and `.amr` voice frames in `journalctl -u v7k-zptt -f`.
 2. Separate `0x245190` (`ZFWL 5.00`, originally `port 9800`) from HTTP `:9022` if needed so `ZFWL` packets don't hit `djtalk_server.py`.
 3. Add **Telegram Bot** bridge (`watch .amr -> Telegram voice`, `Telegram voice -> watch .amr`) in `/opt/v7k_djtalk/server/` and deploy via `git push` -> `ssh ... git -C /opt/v7k_djtalk pull`.
 4. Optional QR Code fix: generate `qrcode_url` hex matrix in `/dev_manage/watch/register`.
@@ -186,3 +186,13 @@ In `backup_v7k.bin` (`0x020000–0x45FFFF`), `11` `wad.zmapp.com` slots (`16` by
 - **ROM Disassembly & Endpoint Inspection (how `ZPTT`/`ZFWL`/ports were verified):**
   - `python scripts/zmaee_inspect.py` -> lists all `13` `zmapp.com` slots + HTTP endpoints.
   - `InterPhoneDll` / `ZPTT` transport lives at `0x280e00–0x281a50` (ARM32, `-b binary -m arm --adjust-vma=...` with `arm-none-eabi-objdump.exe`); `InterPhoneDll` packet dispatch (`1003, 1007, 1010..1014`) lives at `0x275200–0x275500`.
+
+### 7.6 DJTalk Login Correction & Voice Capture (2026-11-30)
+- The user confirmed `1005 + result=1` still leaves DJTalk at **Logining...**. The VPS captured that ACK but no subsequent commands.
+- ROM analysis establishes that DJTalk installs an application callback at `0x274a28..0x274a3c` (`0x281298`). This bypasses the default transport login ACK logic; application command **1005 means an incoming message** (`0x274584 -> 0x273d14`).
+- Initial `1001` must receive **1002**, normal versioned header: `ZPTT + u32(body_len+8) + u32(cmd) + "2.00"`. Body: `host_length, host bytes, port, result=0, offline_count=0` (`0x274354`). For `v7k.softhub.uz:9028`: total 46 bytes, length 38.
+- The watch closes/reopens the socket after redirect (`0x272e00..0x272e1c`). Transport flag +36 is already set, so it does **not** send another 1001; UI event 0 requests **1010**. Keep both phases on 9028; do not require per-connection login.
+- Server now implements framed TCP reads, 1002 redirect, 1007/1008 heartbeat, 1010/1011 contacts with a local **Bridge (100002)** test contact, and private 1003 voice/message captures. Hardware confirmation of the corrected login is still required.
+- Captures: `/opt/v7k_djtalk/var/v7k/`, max 32 MiB / 2,048 files, ignored by Git, directory 0700/files 0600. Never publish voice captures or device dumps. No firmware, HTTP service, firewall or other VPS project changes are required.
+- **Telegram configuration is postponed by the user.** No bot credentials or Bot API calls are in use. 1004 delivery ACK semantics, 1012..1014 and actual AMR storage framing need further capture/verification.
+- Detailed packet bodies, evidence addresses, tests and deployment commands: `server/README_VPS.md`. Test with `python -m unittest discover -s server/tests -v`.
