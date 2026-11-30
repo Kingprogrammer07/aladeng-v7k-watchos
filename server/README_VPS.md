@@ -45,7 +45,7 @@ Implemented commands:
 | 1001: version + uid | 1002 redirect, default host `v7k.softhub.uz`, current listening port |
 | 1007: uid | 1008: result 0; watch clears heartbeat flag regardless of value |
 | 1010: uid, contacts version | 1011: result 1, version 1, one ASCII `Bridge` contact (100002), no groups |
-| 1003: watch message | Parse and privately capture; delivery ACK semantics still need confirmation |
+| 1003: watch message | Private capture; validated AMR receives 1004 result 0, all-FF/malformed AMR receives 4007; reference echoes second request field |
 | 1000, 1012..1014, others | Capture/log; no invented replies |
 
 `1011` contacts have 96-byte fixed records: uid + 16/8/32/32 byte strings +
@@ -64,7 +64,9 @@ Incoming-to-watch `1005` body for later bridge work (`0x273d14..0x274060`):
 five u32 fields (sender uid, recipient uid, group uid, type, data length),
 then data and the timestamp. The first field is a sender identity, **not**
 a message id. `1004` has result + opaque reference; reference meaning and
-success convention still require confirmation.
+success convention are now resolved: reference echoes the second 1003 field;
+result 0 means acceptance, 4007 means failure (`0x26f32c..338`, `0x26faf8..fc08`).
+Acceptance here means stored by this server, not delivered to Telegram.
 
 ## Capture, tests and verification
 

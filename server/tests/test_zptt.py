@@ -15,6 +15,24 @@ LOGIN = bytes.fromhex("5a5054540c000000e9030000322e3030a1860100")
 
 
 class FramingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_recording_ack_rejects_hardware_ff_payload_and_accepts_valid_amr(self):
+        class Writer:
+            data = b""
+            def write(self, data):
+                self.data += data
+            async def drain(self):
+                pass
+            def get_extra_info(self, name):
+                return "test"
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            app = ZpttServer("v7k.softhub.uz", 9028, PrivateStore(Path(directory)))
+            for audio, status in ((b"\xff" * 2162, 4007),
+                                  (b"#!AMR\n" + b"\x3c" + b"\0" * 31, 0)):
+                writer = Writer()
+                body = struct.pack("<6I", 100001, 73, 100002, 0, 1, len(audio))
+                await app.dispatch(Frame.application(1003, body + audio + b"20190101032445"), writer)
+                self.assertEqual(writer.data, Frame.application(1004, struct.pack("<II", status, 73)).encode())
+
     async def test_fragmented_login_and_coalesced_following_packet(self):
         reader = asyncio.StreamReader()
         task = asyncio.create_task(read_frame(reader))

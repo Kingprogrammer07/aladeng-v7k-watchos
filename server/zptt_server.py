@@ -91,15 +91,27 @@ class ZpttServer:
                 raise ProtocolError("message is outside configured direct conversation")
             digest = hashlib.sha256(frame.encode()).hexdigest()[:24]
             suffix = "payload"
+            result = None
+            if message.kind and message.data and message.data == b"\xff" * len(message.data):
+                log(f"VOICE_INVALID all_ff bytes={len(message.data)}; recording contains no valid audio")
+                result = 4007
             if message.kind and message.data.startswith(b"#!AMR\n"):
-                duration = validate_amr(message.data)
-                suffix = "amr"
-                log(f"VOICE uid={message.uid} duration_ms={duration} bytes={len(message.data)}")
+                try:
+                    duration = validate_amr(message.data)
+                    suffix = "amr"
+                    result = 0
+                    log(f"VOICE uid={message.uid} duration_ms={duration} bytes={len(message.data)}")
+                except ValueError:
+                    result = 4007
+                    log("VOICE_INVALID malformed AMR recording")
             else:
                 log(f"MESSAGE kind={message.kind} bytes={len(message.data)} (captured for analysis)")
             path = self.store.save(f"message-{message.uid}-{message.timestamp}-{digest}.{suffix}", message.data)
             log(f"SAVED {path.name}; Telegram bridge is not configured")
-            # Result/reference semantics of 1004 need further confirmation.
+            if result is not None:
+                # 0x26f32c matches reference against message object+4. Result 0
+                # marks server acceptance; 4007 takes the explicit failure path.
+                await self.send(writer, Frame.application(1004, struct.pack("<II", result, message.conversation)))
         else:
             log(f"UNHANDLED cmd={frame.command}; captured without a guessed response")
 
