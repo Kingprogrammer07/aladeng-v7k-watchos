@@ -4,6 +4,7 @@ Listens on port 9028 by default, logs all incoming binary packets in hex and
 ASCII, and keeps the socket open for protocol reverse-engineering.
 """
 import asyncio
+import struct
 import sys
 import time
 
@@ -24,6 +25,15 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                 f"  ASC: {ascii_preview}",
                 flush=True,
             )
+            if len(data) >= 12 and data[:4] == b"ZPTT":
+                pkt_len, cmd = struct.unpack_from("<II", data, 4)
+                print(f"  PARSED: len={pkt_len} cmd={cmd}", flush=True)
+                if cmd == 1001:
+                    # 16-byte ZPTT ACK: magic(4) + len(8) + cmd(1001) + result(1)
+                    resp = b"ZPTT" + struct.pack("<III", 8, 1001, 1)
+                    writer.write(resp)
+                    await writer.drain()
+                    print(f"  TX ACK (16B): {resp.hex(' ')}", flush=True)
     except Exception as exc:
         print(f"[{time.strftime('%H:%M:%S')}] ERR {peer}: {exc}", flush=True)
     finally:
