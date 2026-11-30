@@ -157,3 +157,32 @@ In `backup_v7k.bin` (`0x020000–0x45FFFF`), `11` `wad.zmapp.com` slots (`16` by
 2. Separate `0x245190` (`ZFWL 5.00`, originally `port 9800`) from HTTP `:9022` if needed so `ZFWL` packets don't hit `djtalk_server.py`.
 3. Add **Telegram Bot** bridge (`watch .amr -> Telegram voice`, `Telegram voice -> watch .amr`) in `/opt/v7k_djtalk/server/` and deploy via `git push` -> `ssh ... git -C /opt/v7k_djtalk pull`.
 4. Optional QR Code fix: generate `qrcode_url` hex matrix in `/dev_manage/watch/register`.
+
+### 7.5 VPS Operations, Logs & ROM Disassembly Runbook
+- **SSH into VPS (uses local key `~/.ssh/tezcargo_deploy`, zero passwords):**
+  ```powershell
+  ssh -i "$env:USERPROFILE\.ssh\tezcargo_deploy" -o IdentitiesOnly=yes root@178.238.228.77
+  ```
+- **Deploy code updates from GitHub to VPS (`git pull` + restart):**
+  ```bash
+  git -C /opt/v7k_djtalk pull && systemctl restart v7k-djtalk.service v7k-zptt.service
+  ```
+- **Check live logs & service health (only touch `v7k-*` services):**
+  ```bash
+  systemctl is-active v7k-djtalk.service v7k-zptt.service
+  journalctl -u v7k-djtalk -n 50 --no-pager
+  journalctl -u v7k-zptt -n 50 --no-pager
+  ```
+- **Check ports & firewall (verify `80/443/8443` untouched, `9022/9028` open):**
+  ```bash
+  ss -tulpn | grep -E ':(80|443|8443|9022|9028)\b'
+  ufw status
+  ```
+- **External smoke tests (from local PC):**
+  ```powershell
+  curl.exe -i http://178.238.228.77:9022/app_manage/watch/get_cmd
+  python -c "import socket; s=socket.create_connection(('178.238.228.77',9028),5); s.sendall(b'ZPTT_TEST'); s.close(); print('OK')"
+  ```
+- **ROM Disassembly & Endpoint Inspection (how `ZPTT`/`ZFWL`/ports were verified):**
+  - `python scripts/zmaee_inspect.py` -> lists all `13` `zmapp.com` slots + HTTP endpoints.
+  - `InterPhoneDll` / `ZPTT` transport lives at `0x280e00–0x281a50` (ARM32, `-b binary -m arm --adjust-vma=...` with `arm-none-eabi-objdump.exe`); `InterPhoneDll` packet dispatch (`1003, 1007, 1010..1014`) lives at `0x275200–0x275500`.
