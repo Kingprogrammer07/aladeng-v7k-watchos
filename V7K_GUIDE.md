@@ -1,0 +1,159 @@
+# Aladeng V7K (MT6261) — Bare-Metal OS & Firmware Development Guide
+
+> **Purpose:** Complete hardware findings, memory map, build/flash workflow, stock restore procedure, and **strict safety rules** for developers and AI agents working in `c:\Users\Admin\Desktop\smart`.
+
+---
+
+## 1. Strict Safety Rules (READ FIRST)
+
+1. **NEVER touch Bootloader (`0x000000 – 0x01FFFF`)**
+   - Flashing or erasing below `0x020000` bricks the device (only recoverable via test-point/hardware programmer if BROM entry is damaged).
+2. **NEVER touch NVRAM / FAT12 (`0x6F6000 – 0xFFFFFF`)**
+   - Contains calibration, IMEI/RF, and user filesystem data.
+3. **Custom OS Flash Window: `0x020000 – 0x45FFFF` ONLY**
+   - Always pack with `scripts/gfh_pack.py` and verify with `scripts/verify_build.py` before flashing.
+4. **NEVER modify or overwrite `backup_v7k.bin`**
+   - `backup_v7k.bin` (`16,777,216` bytes = full 16 MB SPI NOR dump) is the Read-Only golden backup.
+5. **TCM / SRAM Limit: MAX `12 KB` (`0x70008000 – 0x7000B000`)**
+   - On `MT6261`, TCM ends at `0x7000B000` (NOT `0x7000E000`). Exceeding `12K` causes silent stack corruption / crash on flash boot.
+6. **Do NOT use `65 MHz` (`PLL_CLK_CONDH` `0 << 4`) or `2-lane` (`0xE7=0x10`) for LCD commands**
+   - `65 MHz 2-lane` corrupts LCD commands, shifts display by 80px, and freezes touch. Always keep `52 MHz` (`1 << 4`) 1-lane for commands.
+7. **Always verify `_start` / GFH entry alignment**
+   - Linker `FLASH` origin must be `0x10020500` (matching `gfh_pack.py` header size `0x500`), otherwise `entry` jumps 4+ bytes off and crashes at boot.
+
+---
+
+## 2. Hardware Profile (Verified)
+
+| Component | Details |
+|---|---|
+| **Device** | Aladeng V7K Smartwatch (`E55_V2.0`) |
+| **SoC** | MediaTek `MT6261_S00` (`HW=6261`, ARM7EJ-S) |
+| **SPI NOR Flash** | 16 MB (`JEDEC ID: c22538`, Macronix MX25U128 / compatible) |
+| **PSRAM** | 4 MB mapped at `0x00000000` |
+| **TCM (Internal SRAM)** | `0x70008000 – 0x7000B000` (`12 KB`) |
+| **LCD Controller** | `ST7789V` (Chip ID `0x8552`, 240×240 RGB565, `LCD_Y_OFS = 80`) |
+| **Touch Controller** | `CST716` (I2C addr `0x15`, `GPIO43/44` SDA/SCL, `GPIO20` RST, `GPIO52` INT) |
+| **Accelerometer** | I2C addr `0x12` (`QMA` series, `ID12 = B0`) |
+| **USB BROM** | VID:PID `0E8D:0003` |
+
+---
+
+## 3. Verified Peripheral Bringup Notes
+
+### 3.1 LCD (`os/hal/lcd_gc9305.c`)
+- **Reset Power Domain:** `GPIO41` (`LCD_RST`) lives in the `VSIM2` domain! It will NOT toggle unless:
+  - `VSIM2_CON2 (PMU_BASE + 0x0198) |= 0x0002` (`VSIM2_GPLDO_EN`)
+  - `VSIM2_CON0 (PMU_BASE + 0x0190) = 0x0011` (`2.8V`)
+  - `VMC_CON0 (PMU_BASE + 0x01C0) = 0x0803` (`1.8V + ON_SEL + SS_BYPASS`)
+- **Clocks & Power Domains:**
+  - `REG32(0xA0400318) = 0xFFFFFFFF` (`MMSYS CG_CLR0`)
+  - `REG32(0xA0400320) = 0xFFFFFFFF` (`MMSYS CG_CLR1`)
+  - `CNFG_PDN_CON0/1/2_CLR = 0xFFFF`
+  - `GPIO_DRV1 (GPIO_BASE + 0x0810)` bits `23:22 = 2`
+- **LCDIF Pinmux:** `G45=0` (IO), `G46=1` (`LSCE_B0`), `G47=1` (`LSCK0`), `G48=1` (`LSDA0`), `G49=1` (`LSA0DA0`), `G41=0` (RST). Enable `GPIO_IES1_SET` for `G48/G49`.
+- **Orientation:** `MADCTL (0x36) = 0xD0` (`MY=1, MX=1, ML=1, RGB=0`) + `LCD_Y_OFS = 80`.
+- **SIF0:** 3-wire (`1 << 3`), `HW_CS` (`1 << 24`), `SIZE8B`, `52 MHz` (`PLL_CLK_CONDH` `1 << 4`).
+- **Known Working Blit:** `lcd_blit_rgb565()` (8-row SRAM strip CPU loop) is 100% verified on hardware.
+- **Known Issue (DMA):** Hardware `LCDIF` DMA (`lcd_dma_composite` using PSRAM `0x00100000`/`0x00140000`) is experimental and produced partial/corrupted output on hardware (`LCDIF` 8-bit SIF0 DMA timing / PSRAM init in bare-metal flash boot needs further debugging if revisited).
+
+### 3.2 PMU, Battery, Charging, RTC & 1-Click USB Update (`os/hal/pmu_key.c`)
+- **Battery Voltage:** 10-bit `AUXADC` -> `(raw & 0x3FF) * 5600 / 1023` mV.
+- **Charger:** `pmu_is_charging()` reads `CHR_CON0 bit 5`; `pmu_charger_tick()` configures `CHR_CON1 = 0x1003` (4.20V CV / 3.30V CC).
+- **1-Click USB Update Mode (`pmu_reboot_usbdl`):**
+  - Sets `STRUP_CON0 = 0xC000`, `CHR_CON10 = 0x4000`, `WDT_SWRST = 0x1209` -> reboots straight into `0E8D:0003` BROM without disconnecting battery.
+
+---
+
+## 4. Flash Memory Map & Project Layout
+
+| Address Range | Region | Rule |
+|---|---|---|
+| `0x000000 – 0x01FFFF` | Bootloader | **DO NOT TOUCH** |
+| `0x020000 – 0x45FFFF` | Stock VIVA / Custom OS (`_start = 0x10020500`) | Safe flash zone |
+| `0x6F6000 – 0xFFFFFF` | NVRAM / FAT12 | **DO NOT TOUCH** |
+
+### Key Files
+- `backup_v7k.bin` — Full 16 MB stock backup (Read-Only!).
+- `brom_tool.py` — USB BROM flasher (`probe`, `dump`, `run_ram`, `flash_os`, `restore`).
+- `os/link_flash.ld` — Linker script (`FLASH 0x10020500`, `SRAM 0x70008000 LEN 12K`).
+- `os/start_flash.S`, `os/main_flash.c` — Bare-metal startup & main loop.
+- `os/hal/` — `mt6261_regs.h`, `lcd_gc9305.c`, `touch_cst.c`, `pmu_key.c`.
+- `os/ui/` — `gfx.c` (RGB565 + 5x7 font + 7-seg digits), `watchos.c` (3 watch faces, 6 apps, Control Center, Sleep/Wake, Power Off, USB Update).
+- `os/build_flash.ps1` — Builds `os/build/watchos_gfh.bin`.
+- `scripts/gfh_pack.py`, `scripts/verify_build.py` — Packs & verifies GFH header + entry point.
+
+---
+
+## 5. Commands Cheat Sheet
+
+### Build & Verify Custom OS
+```powershell
+powershell -ExecutionPolicy Bypass -File "c:\Users\Admin\Desktop\smart\os\build_flash.ps1"
+python "c:\Users\Admin\Desktop\smart\scripts\verify_build.py" "c:\Users\Admin\Desktop\smart\os\build\watchos_gfh.bin"
+```
+
+### Flash Custom OS (only `0x020000+`)
+```powershell
+python -u "c:\Users\Admin\Desktop\smart\brom_tool.py" --wait 180 flash_os "c:\Users\Admin\Desktop\smart\os\build\watchos_gfh.bin"
+```
+
+### Restore Stock OS from `backup_v7k.bin` (Safe: restores `0x020000` to end of VIVA)
+```powershell
+python -u "c:\Users\Admin\Desktop\smart\brom_tool.py" --wait 180 restore "c:\Users\Admin\Desktop\smart\backup_v7k.bin"
+```
+
+### Entering BROM (`0E8D:0003`)
+1. Turn watch completely off (if UI is frozen, hold **Power 15–20s** or disconnect/reconnect battery).
+2. Plug USB cable (if BROM doesn't appear immediately, short-press **Power** once).
+
+---
+
+## 6. Work Log Summary
+
+1. **Full 16 MB Backup:** Dumped `backup_v7k.bin` via BROM.
+2. **Hardware Reverse-Engineering & RAM Bringup:** Identified `ST7789V` (`0x8552`), `VSIM2` `GPIO41` reset power domain, `MADCTL=0xD0`, `Y_OFS=80`, `CST716` touch, `10-bit` AUXADC battery, `RTC`, and `WDT/STRUP` USB Update reboot.
+3. **Custom WatchOS Build & Flash Boot Fix:** Fixed `0x10020500` GFH alignment, `12 KB` TCM limit (`0x70008000`), and `MMSYS/PDN` clocks. Verified working WatchOS booting from flash with 8-row SRAM strip rendering (`lcd_blit_rgb565`) and 1-click USB Update Mode.
+4. **Experimental DMA Animation Attempt:** Attempted PSRAM dual-framebuffer + `LCDIF` DMA (`lcd_dma_composite`). `65 MHz 2-lane` caused 80px shift/freeze; reverting to `52 MHz 1-lane` 8-bit DMA still showed partial/corrupted screen update (likely PSRAM init or `LCDIF` SIF0 DMA config in bare-metal flash boot).
+5. **Stock Restore & Documentation:** Restored stock firmware from `backup_v7k.bin` and documented all findings/rules here.
+
+---
+
+## 7. DJTalk (`ZMAEE` / `ZPTT`), Media & VPS Handoff (Verified)
+
+### 7.1 Stock USB Mass Storage (`E:\`, 5 MB FAT12)
+- **Wallpapers (`E:\Photos\`):** Baseline (non-progressive) `240×240` `.jpg` works (`E:\Photos\wall_v7k.jpg` verified on watch).
+- **Video (`E:\`):** `176×144` `10 fps` MJPEG `.avi` works (`E:\test_v7k.avi` verified on watch via `scripts/prep_media.py`). Note: `MT6261` has NO H.264 decoder; only low-res MJPEG `.avi` / MPEG4-SP `.3gp` works.
+- **ZMAEE Configs on `E:\zmaee\`:** `register.dat` (JSON + QR matrix hex), `wuserinfo.dat` (IMSI/IMEI), `00000514\assets\res\GetCmdData.ini`, `00000515\` (`InterPhoneDll` DBs: `contact.db`, `chatroom.db`, `watch_verify.cfg`).
+
+### 7.2 `wad.zmapp.com` Slots & Port Patching (`scripts/zmaee_inspect.py`, `scripts/patch_viva_host.py`)
+In `backup_v7k.bin` (`0x020000–0x45FFFF`), `11` `wad.zmapp.com` slots (`16` bytes each, **max 15 ASCII chars**) have their 32-bit LE port stored **4 bytes before** the hostname (`addr - 4`):
+- `0x23af38` (`port 8088`): `/addresslist/watch/phone`
+- `0x23b4d0` (`port 9029`): `/dev_manage/watch/upload_photo`
+- `0x23cc5c` (`port 9100`): `/course_list/watch/get_course_list`
+- `0x23e28c` (`port 9032`): `/app_manage/watch/report_fspace`
+- `0x242470` (`port 9029`): `/dev_manage/watch/login`
+- `0x245190` (`port 9800`): (general)
+- `0x246284` (`port 9032`): `/app_manage/watch/get_cmd`
+- `0x248624` (`port 9029`): `/dev_manage/watch/register`
+- `0x248acc` (`port 9030`): `/time/watch/sync_time`
+- `0x24928c` (`port 9029`): `/dev_manage/watch/update_watchinfo`
+- `0x28121c` (`port 9028`): **`ZPTT 2.00` (`InterPhoneDll.dll` / `DJTalk` voice chat)**
+
+### 7.3 Live 2G GPRS Test Results (`v7k.softhub.uz:80` -> `server/djtalk_server.py:9022`)
+- **HTTP via Cloudflare Zero Trust Tunnel (`Always Use HTTPS = OFF`):** **VERIFIED WORKING.** Watch connected over 2G GPRS and received `HTTP/1.1 200 OK` on:
+  - `POST /dev_manage/watch/register` -> `{"imsi":"434071200245987","imei":"863648035662909","os":"MTK52D","model":"V7S","version":"113","company":"F068","scrn_width":"240","scrn_height":"240","scrn_type":"rect","max_ram":"850","capability":"29125"}`
+  - `POST /dev_manage/watch/login` (`watch_userid: 100001`)
+  - `POST /course_list/watch/get_forbidden_new`
+  - `POST /app_manage/watch/get_cmd`
+  - `POST /app_manage/watch/report_fspace`
+- **Why `DJTalk` showed `"network exception, reconnect"`:** `0x28121c` (`ZPTT 2.00`) uses a **raw binary TCP socket**, NOT HTTP. Cloudflare HTTP Tunnel rejects non-HTTP TCP packets.
+
+### 7.4 Next Steps for Next AI Agent (VPS + Telegram Bridge — Non-Intrusive)
+1. **Keep existing VPS services untouched:** Do NOT touch VPS ports `80/443/nginx` or existing apps. Run `DJTalk` in an isolated folder (e.g., `/opt/v7k_djtalk/`) on a dedicated unused port (e.g., **`9028`** TCP for `ZPTT`, while keeping `v7k.softhub.uz:80` via Cloudflare for HTTP — or use unused VPS port `9022` for HTTP too).
+2. **Patch `0x28121c` ONLY (or all 11 slots) to VPS public IPv4 (`<= 15` chars):**
+   - Keep `v7k.softhub.uz` (`port 80`) for the 10 HTTP slots, and patch `0x28121c` to `<VPS_PUBLIC_IP>` + `port 9028` (or patch all 11 if running HTTP on VPS).
+3. **Capture & Decode `ZPTT 2.00` Handshake:**
+   - Listen on VPS TCP `:9028` and log raw hex bytes from the watch when `DJTalk` is opened.
+   - Implement `ZPTT` login/heartbeat/AMR audio frame parser + **Telegram Bot** bridge (`watch .amr -> Telegram voice`, `Telegram voice -> watch .amr`).
+4. **Optional QR Code Fix:** Populate `qrcode_url` hex matrix in `server/djtalk_server.py` `/dev_manage/watch/register` (matching `E:\zmaee\register.dat` format) so the watch displays a scannable QR code.

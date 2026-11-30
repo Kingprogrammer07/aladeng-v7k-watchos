@@ -1,0 +1,19 @@
+# Golden backup & large firmware/ROM dumps (NEVER commit - contains IMEI/IMSI)
+backup_v7k.bin
+*.bin
+*.elf
+*.o
+*.map
+*.img
+
+# Build & toolchains
+os/build/
+tools/
+__pycache__/
+*.pyc
+
+# Secrets & logs
+.env
+*.pem
+*.key
+logs/
