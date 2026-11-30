@@ -6,7 +6,7 @@ import struct
 import tempfile
 import unittest
 
-from server.zptt_protocol import Frame, ProtocolError, WatchMessage, read_frame
+from server.zptt_protocol import Frame, ProtocolError, WatchMessage, read_frame, incoming_text
 from server.zptt_server import PrivateStore, ZpttServer
 from server.voice_media import validate_amr
 
@@ -26,10 +26,11 @@ class FramingTests(unittest.IsolatedAsyncioTestCase):
                 return "test"
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             app = ZpttServer("v7k.softhub.uz", 9028, PrivateStore(Path(directory)))
-            for audio, status in ((b"\xff" * 2162, 4007),
-                                  (b"#!AMR\n" + b"\x3c" + b"\0" * 31, 0)):
+            for audio, kind, status in ((b"\xff" * 2162, 1, 4007),
+                                       (b"#!AMR\n" + b"\x3c" + b"\0" * 31, 1, 0),
+                                       (b"Salom", 0, 0), (b"\xfftext", 0, 4007)):
                 writer = Writer()
-                body = struct.pack("<6I", 100001, 73, 100002, 0, 1, len(audio))
+                body = struct.pack("<6I", 100001, 73, 100002, 0, kind, len(audio))
                 await app.dispatch(Frame.application(1003, body + audio + b"20190101032445"), writer)
                 self.assertEqual(writer.data, Frame.application(1004, struct.pack("<II", status, 73)).encode())
 
@@ -102,6 +103,16 @@ class FramingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class MessageTests(unittest.TestCase):
+    def test_incoming_text_uses_byte_length_and_message_type_zero(self):
+        text = "Salom, do‘stim"
+        data = text.encode("utf-8")
+        body = incoming_text(100002, 100001, text, "20261130160000").body()
+        self.assertEqual(struct.unpack_from("<5I", body), (100002, 100001, 0, 0, len(data)))
+        self.assertEqual(body[20:-14], data)
+        for bad in ("", "x" * 513, "bad\0text"):
+            with self.assertRaises(ProtocolError):
+                incoming_text(100002, 100001, bad, "20261130160000")
+
     def test_voice_metadata_and_malformed_length(self):
         audio = b"#!AMR\n" + b"\x3c" + b"\0" * 31
         body = struct.pack("<6I", 100001, 7, 100002, 0, 1, len(audio)) + audio + b"20261130150000"

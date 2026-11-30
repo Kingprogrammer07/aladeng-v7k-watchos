@@ -92,6 +92,17 @@ class ZpttServer:
             digest = hashlib.sha256(frame.encode()).hexdigest()[:24]
             suffix = "payload"
             result = None
+            if message.kind == 0:
+                try:
+                    text = message.data.decode("utf-8")
+                    if not text or len(message.data) > 512 or "\0" in text:
+                        raise ValueError("invalid text")
+                    suffix = "txt"
+                    result = 0
+                    log(f"TEXT uid={message.uid} bytes={len(message.data)}; local acceptance only")
+                except (UnicodeError, ValueError):
+                    result = 4007
+                    log("TEXT_INVALID encoding or length")
             if message.kind and message.data and message.data == b"\xff" * len(message.data):
                 log(f"VOICE_INVALID all_ff bytes={len(message.data)}; recording contains no valid audio")
                 result = 4007

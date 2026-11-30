@@ -53,6 +53,19 @@ def contacts_response(peer_uid: int, version: int = 1) -> Frame:
                              + contact + struct.pack("<I", 0))
 
 
+def incoming_text(sender: int, recipient: int, text: str, timestamp: str) -> Frame:
+    """Build a direct 1005 text packet; watch rendering still needs hardware validation."""
+    data = text.encode("utf-8")
+    if not data or len(data) > 512 or "\0" in text:
+        raise ProtocolError("text must contain 1..512 UTF-8 bytes without NUL")
+    if not all(0 < uid <= 0xffffffff for uid in (sender, recipient)):
+        raise ProtocolError("watch identities must fit unsigned 32 bits")
+    if len(timestamp) != 14 or not timestamp.isascii() or not timestamp.isdigit():
+        raise ProtocolError("expected 14-digit timestamp")
+    return Frame.application(1005, struct.pack("<5I", sender, recipient, 0, 0, len(data))
+                             + data + timestamp.encode("ascii"))
+
+
 @dataclass(frozen=True)
 class WatchMessage:
     uid: int
