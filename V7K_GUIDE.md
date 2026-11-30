@@ -133,27 +133,27 @@ In `backup_v7k.bin` (`0x020000–0x45FFFF`), `11` `wad.zmapp.com` slots (`16` by
 - `0x23cc5c` (`port 9100`): `/course_list/watch/get_course_list`
 - `0x23e28c` (`port 9032`): `/app_manage/watch/report_fspace`
 - `0x242470` (`port 9029`): `/dev_manage/watch/login`
-- `0x245190` (`port 9800`): (general)
+- `0x245190` (`port 9800`): **`ZFWL 5.00`** binary TCP socket (same header format as `ZPTT`: `ZFWL` + `len=12` + `cmd=1001` + `"5.00"` + `uid`)
 - `0x246284` (`port 9032`): `/app_manage/watch/get_cmd`
 - `0x248624` (`port 9029`): `/dev_manage/watch/register`
 - `0x248acc` (`port 9030`): `/time/watch/sync_time`
 - `0x24928c` (`port 9029`): `/dev_manage/watch/update_watchinfo`
 - `0x28121c` (`port 9028`): **`ZPTT 2.00` (`InterPhoneDll.dll` / `DJTalk` voice chat)**
 
-### 7.3 Live 2G GPRS Test Results (`v7k.softhub.uz:80` -> `server/djtalk_server.py:9022`)
-- **HTTP via Cloudflare Zero Trust Tunnel (`Always Use HTTPS = OFF`):** **VERIFIED WORKING.** Watch connected over 2G GPRS and received `HTTP/1.1 200 OK` on:
-  - `POST /dev_manage/watch/register` -> `{"imsi":"434071200245987","imei":"863648035662909","os":"MTK52D","model":"V7S","version":"113","company":"F068","scrn_width":"240","scrn_height":"240","scrn_type":"rect","max_ram":"850","capability":"29125"}`
-  - `POST /dev_manage/watch/login` (`watch_userid: 100001`)
-  - `POST /course_list/watch/get_forbidden_new`
-  - `POST /app_manage/watch/get_cmd`
-  - `POST /app_manage/watch/report_fspace`
-- **Why `DJTalk` showed `"network exception, reconnect"`:** `0x28121c` (`ZPTT 2.00`) uses a **raw binary TCP socket**, NOT HTTP. Cloudflare HTTP Tunnel rejects non-HTTP TCP packets.
+### 7.3 Live 2G GPRS & VPS Deployment (Verified)
+- **Public GitHub Repo:** `https://github.com/Kingprogrammer07/aladeng-v7k-watchos` (excludes `backup_v7k.bin`, `os/build/`, `tools/`, secrets).
+- **DNS:** `v7k.softhub.uz` -> `A` `178.238.228.77` (**DNS-only / gray cloud** on Cloudflare).
+- **Tez Cargo VPS (`178.238.228.77`, SSH key `~/.ssh/tezcargo_deploy`):**
+  - Existing `nginx` (`80/443`) and `8443` **untouched**.
+  - Isolated repo at `/opt/v7k_djtalk/` (deploy updates via `git pull`).
+  - `v7k-djtalk.service` (`0.0.0.0:9022` HTTP) and `v7k-zptt.service` (`0.0.0.0:9028` TCP) running via `systemd` (`ufw allow 9022/tcp`, `ufw allow 9028/tcp`).
+- **Flashed VIVA (`viva_patched.bin`):** `scripts/patch_viva_host.py v7k.softhub.uz --port 9022 --zptt-host v7k.softhub.uz --zptt-port 9028`.
+- **Captured `ZPTT 2.00` Binary Protocol (`server/zptt_server.py`):**
+  - Watch sends `20`-byte login: `5a 50 54 54 | 0c 00 00 00 (len=12) | e9 03 00 00 (cmd=1001) | 32 2e 30 30 ("2.00") | a1 86 01 00 (uid=100001)`.
+  - Disassembly at `0x281774` (`sub ip, r0, #0x300; subs ip, ip, #0xed`) shows watch expects **`cmd = 1005` (`0x3ed`)** (`len + 8 >= 16` bytes) to mark `[r4, #72] = 1` (logged in). Other `InterPhoneDll` commands observed at `0x27547c..0x2754f4`: `1003`, `1007`, `1010`, `1011`, `1012`, `1014`.
 
-### 7.4 Next Steps for Next AI Agent (VPS + Telegram Bridge — Non-Intrusive)
-1. **Keep existing VPS services untouched:** Do NOT touch VPS ports `80/443/nginx` or existing apps. Run `DJTalk` in an isolated folder (e.g., `/opt/v7k_djtalk/`) on a dedicated unused port (e.g., **`9028`** TCP for `ZPTT`, while keeping `v7k.softhub.uz:80` via Cloudflare for HTTP — or use unused VPS port `9022` for HTTP too).
-2. **Patch `0x28121c` ONLY (or all 11 slots) to VPS public IPv4 (`<= 15` chars):**
-   - Keep `v7k.softhub.uz` (`port 80`) for the 10 HTTP slots, and patch `0x28121c` to `<VPS_PUBLIC_IP>` + `port 9028` (or patch all 11 if running HTTP on VPS).
-3. **Capture & Decode `ZPTT 2.00` Handshake:**
-   - Listen on VPS TCP `:9028` and log raw hex bytes from the watch when `DJTalk` is opened.
-   - Implement `ZPTT` login/heartbeat/AMR audio frame parser + **Telegram Bot** bridge (`watch .amr -> Telegram voice`, `Telegram voice -> watch .amr`).
-4. **Optional QR Code Fix:** Populate `qrcode_url` hex matrix in `server/djtalk_server.py` `/dev_manage/watch/register` (matching `E:\zmaee\register.dat` format) so the watch displays a scannable QR code.
+### 7.4 Next Steps for Next AI Agent (Telegram Bridge)
+1. Verify `DJTalk` passes `"Logining..."` with `cmd=1005` ACK and log any subsequent `ZPTT` commands (`1003`, `1007`, `1010..1014`, `.amr` voice frames) in `journalctl -u v7k-zptt -f`.
+2. Separate `0x245190` (`ZFWL 5.00`, originally `port 9800`) from HTTP `:9022` if needed so `ZFWL` packets don't hit `djtalk_server.py`.
+3. Add **Telegram Bot** bridge (`watch .amr -> Telegram voice`, `Telegram voice -> watch .amr`) in `/opt/v7k_djtalk/server/` and deploy via `git push` -> `ssh ... git -C /opt/v7k_djtalk pull`.
+4. Optional QR Code fix: generate `qrcode_url` hex matrix in `/dev_manage/watch/register`.
