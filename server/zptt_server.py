@@ -29,11 +29,11 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                 pkt_len, cmd = struct.unpack_from("<II", data, 4)
                 print(f"  PARSED: len={pkt_len} cmd={cmd}", flush=True)
                 if cmd == 1001:
-                    # 16-byte ZPTT ACK: magic(4) + len(8) + cmd(1001) + result(1)
-                    resp = b"ZPTT" + struct.pack("<III", 8, 1001, 1)
+                    # 16-byte ZPTT login ACK: magic(4) + len(8) + cmd(1005 = 0x3ed) + result(1)
+                    resp = b"ZPTT" + struct.pack("<III", 8, 1005, 1)
                     writer.write(resp)
                     await writer.drain()
-                    print(f"  TX ACK (16B): {resp.hex(' ')}", flush=True)
+                    print(f"  TX ACK (16B cmd=1005): {resp.hex(' ')}", flush=True)
     except Exception as exc:
         print(f"[{time.strftime('%H:%M:%S')}] ERR {peer}: {exc}", flush=True)
     finally:
