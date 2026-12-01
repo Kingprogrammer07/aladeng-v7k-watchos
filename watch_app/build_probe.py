@@ -18,7 +18,8 @@ def package(payload: bytes) -> bytes:
     header = bytearray(HEADER_SIZE)
     struct.pack_into("<4I", header, 0, 0x9001, 1, 0x02000001, len(payload))
     header[0x14:0x14 + 9] = b"V7K Probe"
-    struct.pack_into("<5I", header, 0x174, 240, 240, 240, 240, 0x1000)
+    # This field's semantics are unknown: preserve the stock V7K value.
+    struct.pack_into("<5I", header, 0x174, 240, 240, 240, 240, 0x60000)
     result = bytes(header) + payload
     inspect_app(result)
     return result

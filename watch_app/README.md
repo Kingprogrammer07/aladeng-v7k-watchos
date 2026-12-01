@@ -62,7 +62,14 @@ The last row proves a candidate filename lookup, **not** an arbitrary `.app`
 file-manager launch, installation registry format or filesystem-over-ROM
 precedence. These must not be treated as established facts.
 
-## Remaining gate and next diagnostic
+## Existing DJTalk implementation path
+
+The selected implementation now patches the existing DJTalk app additively.
+See [DJTALK_TEXT.md](DJTALK_TEXT.md) for the native text editor hook, exact-image
+verification, rollback and pending hardware test. The separate probe below is
+research only; arbitrary app installation is not required for the selected path.
+
+## Probe-only remaining gate and next diagnostic
 
 The runtime launch path is not yet proven. Locate the implementation/binding
 behind StartApplet and its registry/class-id resolution, or obtain a V7K-native
