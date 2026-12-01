@@ -60,7 +60,14 @@ The guide's GFH packing commands apply to custom bare-metal OS builds. This
 stock VIVA keeps its existing GFH byte-for-byte; repacking it with custom-OS
 entry assumptions is inappropriate. Use the stock exact verifier above.
 
-## Hardware step (not yet performed)
+## Hardware flash and pending UI test
+
+On 2026-12-02, the reviewed candidate was flashed after the user entered BROM.
+MT6261 / JEDEC c22538 were identified, full readback returned `Verify OK`, and
+reboot was requested. Candidate SHA-256 is
+`e626e745e563e8216835cca0744fe9a12f64275a0fe66474eac1174e7a935533`.
+Native editor behavior, actual text transmission and rendering remain unverified.
+The following procedure is retained for reproduction/rollback.
 
 Safely eject watch mass storage, disconnect USB, turn the watch fully off, then
 connect USB (short-press power once if necessary) to enter BROM `0E8D:0003`.
