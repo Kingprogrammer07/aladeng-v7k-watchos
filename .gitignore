@@ -5,6 +5,8 @@ backup_v7k.bin
 *.o
 *.map
 *.img
+*.app
+*.dll
 
 # Build & toolchains
 os/build/
